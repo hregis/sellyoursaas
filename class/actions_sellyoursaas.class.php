@@ -120,8 +120,14 @@ class ActionsSellyoursaas
 						}
 					}
 
-					$dol_login_hash=dol_hash(getDolGlobalString('SELLYOURSAAS_KEYFORHASH').$object->email.dol_print_date(dol_now(), 'dayrfc'), 5);	// hash to login is sha256 and is valid one day
-					$url=$urlmyaccount.'?mode=logout_dashboard&action=login&token='.newToken().'&actionlogin=login&username='.urlencode(empty($object->email) ? '' : $object->email).'&password=&login_hash='.urlencode($dol_login_hash);
+					$magiclinkkey = getDolGlobalString('SELLYOURSAAS_KEYFORHASH');
+					if (dol_strlen($magiclinkkey) >= 32) {
+						$dol_login_hash=dol_hash($magiclinkkey.$object->email.dol_print_date(dol_now(), 'dayrfc'), 5);	// hash to login is sha256 and is valid one day
+						$url=$urlmyaccount.'?mode=logout_dashboard&action=login&token='.newToken().'&actionlogin=login&username='.urlencode(empty($object->email) ? '' : $object->email).'&password=&login_hash='.urlencode($dol_login_hash);
+					} else {
+						// No magic login link without a strong secret key
+						$url=$urlmyaccount.'?mode=logout_dashboard&username='.urlencode(empty($object->email) ? '' : $object->email);
+					}
 				}
 
 				$this->resprints = '';
@@ -195,7 +201,7 @@ class ActionsSellyoursaas
 	 */
 	public function getFormatedCustomerRef($parameters, &$object, &$action)
 	{
-		global $langs;
+		global $conf, $langs;
 
 		if (! empty($parameters['objref'])) {
 			$isanurlofasellyoursaasinstance=false;
@@ -208,8 +214,12 @@ class ActionsSellyoursaas
 					}
 				}
 			} else {
-				$staticdeploymentserver = new Deploymentserver($this->db);
-				$tmparray = $staticdeploymentserver->fetchAllDomains();
+				// Cache the list of domains, this hook is called for each line of lists
+				if (!isset($conf->cache['sellyoursaas_alldomains'])) {
+					$staticdeploymentserver = new Deploymentserver($this->db);
+					$conf->cache['sellyoursaas_alldomains'] = $staticdeploymentserver->fetchAllDomains();
+				}
+				$tmparray = $conf->cache['sellyoursaas_alldomains'];
 				foreach ($tmparray as $tmp) {
 					$newtmp = preg_replace('/:.*$/', '', $tmp);
 					if (preg_match('/'.preg_quote('.'.$newtmp, '/').'$/', $parameters['objref'])) {
@@ -1392,6 +1402,30 @@ class ActionsSellyoursaas
 
 
 	/**
+	 * Complete SQL by adding fields in SELECT
+	 *
+	 * @param	array	$parameters		Array of parameters
+	 * @param	object	$object			Object
+	 * @return	int						0
+	 */
+	public function printFieldListSelect($parameters, &$object)
+	{
+		global $contextpage;
+
+		if ($parameters['currentcontext'] == 'contractlist' && in_array($contextpage, array('sellyoursaasinstances','sellyoursaasinstancesvtwo'))) {
+			if (!getDolGlobalString('SELLYOURSAAS_DISABLE_TRIAL_OR_PAID')) {
+				// Count invoices and template invoices linked to the contract (same test than sellyoursaasIsPaidInstance() with mode 0)
+				$this->resprints = ", (SELECT COUNT(ees.rowid) FROM ".$this->db->prefix()."element_element as ees";
+				$this->resprints .= " WHERE ees.fk_source = c.rowid AND ees.sourcetype = 'contrat' AND ees.targettype IN ('facture', 'facturerec'))";
+				$this->resprints .= " + (SELECT COUNT(eet.rowid) FROM ".$this->db->prefix()."element_element as eet";
+				$this->resprints .= " WHERE eet.fk_target = c.rowid AND eet.targettype = 'contrat' AND eet.sourcetype IN ('facture', 'facturerec')) as sellyoursaas_nblinkedinvoices";
+			}
+		}
+
+		return 0;
+	}
+
+	/**
 	 * Complete SQL by adding tables in FROM
 	 *
 	 * @param	array	$parameters		Array of parameters
@@ -1472,7 +1506,7 @@ class ActionsSellyoursaas
 	 */
 	public function printFieldListValue($parameters, &$object)
 	{
-		global $langs;
+		global $conf, $langs;
 		global $db;
 		global $contextpage;
 
@@ -1491,7 +1525,11 @@ class ActionsSellyoursaas
 						dol_include_once('sellyoursaas/lib/sellyoursaas.lib.php');
 
 						$ret = '<div class="bold">';
-						$ispaid = sellyoursaasIsPaidInstance($contractmpforloop);	// This call fetchObjectLinked
+						if (isset($parameters['obj']->sellyoursaas_nblinkedinvoices)) {	// Value loaded by the hook printFieldListSelect
+							$ispaid = ($parameters['obj']->sellyoursaas_nblinkedinvoices > 0 ? 1 : 0);
+						} else {
+							$ispaid = sellyoursaasIsPaidInstance($contractmpforloop);	// This call fetchObjectLinked
+						}
 						if ($ispaid) {
 							if (getDolGlobalString("SELLYOURSAAS_ENABLE_FREE_PAYMENT_MODE")) {
 								$ret .= '<span class="badge badge-status4" style="font-size: 1em;">'.$langs->trans("PayedOrConfirmedMode").'</span>';
@@ -1513,7 +1551,12 @@ class ActionsSellyoursaas
 				if (!empty($parameters['obj']->options_deployment_status)) {
 					dol_include_once('sellyoursaas/lib/sellyoursaas.lib.php');
 
-					$atleastonepaymentmode = sellyoursaasThirdpartyHasPaymentMode($parameters['obj']->socid);
+					// Cache the result per thirdparty, because a thirdparty can have several contracts in the list
+					$socidforcache = (int) $parameters['obj']->socid;
+					if (!isset($conf->cache['sellyoursaas_thirdpartyhaspaymentmode'][$socidforcache])) {
+						$conf->cache['sellyoursaas_thirdpartyhaspaymentmode'][$socidforcache] = sellyoursaasThirdpartyHasPaymentMode($socidforcache);
+					}
+					$atleastonepaymentmode = $conf->cache['sellyoursaas_thirdpartyhaspaymentmode'][$socidforcache];
 
 					if ($atleastonepaymentmode) {
 						print $langs->trans("Yes");
@@ -1922,7 +1965,7 @@ class ActionsSellyoursaas
 					)
 				)
 			),
-			'sellyoursaaswhitelist' => array(
+			'sellyoursaas_whitelists' => array(
 				'endpoint' => 'sellyoursaas',
 				'label' => 'SellYourSaas whitelists (IPs and emails allowed to register an instance or to send emails)',
 				'methods' => $this->getMcpListMethods(
@@ -1937,7 +1980,7 @@ class ActionsSellyoursaas
 					)
 				)
 			),
-			'sellyoursaasblacklist' => array(
+			'sellyoursaas_blacklists' => array(
 				'endpoint' => 'sellyoursaas',
 				'label' => 'SellYourSaas blacklists (forbidden IPs, email contents, email senders, email recipients and dirs on disk)',
 				'methods' => $this->getMcpListMethods(
@@ -2040,7 +2083,7 @@ class ActionsSellyoursaas
 
 		$tool = (string) $parameters['tool'];
 		$reg = array();
-		if (preg_match('/^api_sellyoursaas(whitelist|blacklist)_(create|update|delete)$/', $tool, $reg)) {
+		if (preg_match('/^api_sellyoursaas_(whitelist|blacklist)s_(create|update|delete)$/', $tool, $reg)) {
 			return $this->checkMcpListWrite($reg[1], $reg[2], (array) $parameters['args']);
 		}
 		if (!in_array($tool, array('api_sellyoursaas_packages_create', 'api_sellyoursaas_packages_update'))) {

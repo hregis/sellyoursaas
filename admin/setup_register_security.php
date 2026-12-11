@@ -169,6 +169,9 @@ if ($action == 'set') {
 		if (GETPOSTISSET("SELLYOURSAAS_GETIPINTEL_EMAIL")) {
 			dolibarr_set_const($db, "SELLYOURSAAS_GETIPINTEL_EMAIL", GETPOST("SELLYOURSAAS_GETIPINTEL_EMAIL", 'alpha'), 'chaine', 0, '', $conf->entity);
 		}
+		if (GETPOSTISSET("SELLYOURSAAS_VPNDETECTION_ON")) {
+			dolibarr_set_const($db, "SELLYOURSAAS_VPNDETECTION_ON", GETPOST("SELLYOURSAAS_VPNDETECTION_ON", 'alpha'), 'chaine', 0, '', $conf->entity);
+		}
 		if (GETPOSTISSET("SELLYOURSAAS_IPQUALITY_ON")) {
 			dolibarr_set_const($db, "SELLYOURSAAS_IPQUALITY_ON", GETPOST("SELLYOURSAAS_IPQUALITY_ON", 'alpha'), 'chaine', 0, '', $conf->entity);
 		}
@@ -194,6 +197,12 @@ if ($action == 'set') {
 		dolibarr_set_const($db, "SELLYOURSAAS_HASHALGOFORPASSWORD", GETPOST("SELLYOURSAAS_HASHALGOFORPASSWORD", 'alpha'), 'chaine', 0, '', $conf->entity);
 		dolibarr_set_const($db, "SELLYOURSAAS_SALTFORPASSWORDENCRYPTION", GETPOST("SELLYOURSAAS_SALTFORPASSWORDENCRYPTION", 'alpha'), 'chaine', 0, '', $conf->entity);
 
+		$magiclinkkey = GETPOST("SELLYOURSAAS_KEYFORHASH", 'alpha');
+		if ($magiclinkkey != '' && dol_strlen($magiclinkkey) < 32) {
+			setEventMessages($langs->trans("SELLYOURSAAS_KEYFORHASHTooShort"), null, 'warnings');
+		}
+		dolibarr_set_const($db, "SELLYOURSAAS_KEYFORHASH", $magiclinkkey, 'chaine', 0, '', $conf->entity);
+
 		dolibarr_set_const($db, "SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY", GETPOST("SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY", 'alpha'), 'chaine', 0, '', $conf->entity);
 
 		dolibarr_set_const($db, "SELLYOURSAAS_SSH2_HOSTKEYALGO", GETPOST("SELLYOURSAAS_SSH2_HOSTKEYALGO", 'alpha'), 'chaine', 0, '', $conf->entity);
@@ -205,6 +214,22 @@ if ($action == 'set') {
 	}
 	if (! $error) {
 		setEventMessages($langs->trans("SetupSaved"), null, 'mesgs');
+	}
+}
+
+// Generate a new random key after confirmation
+if (($action == 'confirm_setnewkeyforhash' || $action == 'confirm_setnewremoteactionsignaturekey') && GETPOST('confirm', 'alpha') == 'yes') {
+	include_once DOL_DOCUMENT_ROOT.'/core/lib/security2.lib.php';
+
+	if ($action == 'confirm_setnewkeyforhash') {
+		$result = dolibarr_set_const($db, "SELLYOURSAAS_KEYFORHASH", getRandomPassword(true, null, 64), 'chaine', 0, '', $conf->entity);
+	} else {
+		$result = dolibarr_set_const($db, "SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY", getRandomPassword(true), 'chaine', 0, '', $conf->entity);
+	}
+	if ($result > 0) {
+		setEventMessages($langs->trans("SetupSaved"), null, 'mesgs');
+	} else {
+		setEventMessages($langs->trans("Error"), null, 'errors');
 	}
 }
 
@@ -499,6 +524,29 @@ if (getDolGlobalString('SELLYOURSAAS_GETIPINTEL_ON')) {
 }
 
 
+// Enable VPNDetection
+print '<tr class="liste_titre">';
+print '<td>VPNDetection (free)</td>';
+print '<td></td>';
+print '<td></td>';
+print "</tr>\n";
+
+print '<tr class="oddeven"><td>'.$form->textwithpicto($langs->trans("SELLYOURSAAS_VPNDETECTION_ON"), 'This is a useful component to fight against spam instances').'</td>';
+print '<td>';
+if ($conf->use_javascript_ajax) {
+	print ajax_constantonoff('SELLYOURSAAS_VPNDETECTION_ON', array(), null, 0, 0, 1);
+} else {
+	if (!getDolGlobalString('SELLYOURSAAS_VPNDETECTION_ON')) {
+		print '<a href="'.$_SERVER['PHP_SELF'].'?action=setSELLYOURSAAS_VPNDETECTION_ON&token='.newToken().'">'.img_picto($langs->trans("Disabled"), 'off').'</a>';
+	} else {
+		print '<a href="'.$_SERVER['PHP_SELF'].'?action=delSELLYOURSAAS_VPNDETECTION_ON&token='.newToken().'">'.img_picto($langs->trans("Enabled"), 'on').'</a>';
+	}
+}
+print '</td>';
+print '<td></td>';
+print '</tr>';
+
+
 // Enable IPQualityScore
 print '<tr class="liste_titre">';
 print '<td>IPQuality</td>';
@@ -530,7 +578,7 @@ if (getDolGlobalString('SELLYOURSAAS_IPQUALITY_ON')) {
 	print '</tr>';
 }
 
-if (getDolGlobalString('SELLYOURSAAS_GETIPINTEL_ON') || getDolGlobalString('SELLYOURSAAS_IPQUALITY_ON')) {
+if (getDolGlobalString('SELLYOURSAAS_GETIPINTEL_ON') || getDolGlobalString('SELLYOURSAAS_VPNDETECTION_ON') || getDolGlobalString('SELLYOURSAAS_IPQUALITY_ON')) {
 	print '<tr class="oddeven"><td>'.$langs->trans("SELLYOURSAAS_VPN_PROBA_REFUSED").'</td>';
 	print '<td>';
 	print '<input class="maxwidth50" type="text" name="SELLYOURSAAS_VPN_PROBA_REFUSED" value="'.getDolGlobalString('SELLYOURSAAS_VPN_PROBA_REFUSED').'">';
@@ -546,18 +594,46 @@ if (getDolGlobalString('SELLYOURSAAS_GETIPINTEL_ON') || getDolGlobalString('SELL
 	print '</tr>';
 }
 
+// Key to generate the magic login links to the customer dashboard
+print '<tr class="liste_titre"><td colspan="3">Seed to generate the login the Magic Link for admin to connect to a user dashboard</td></tr>';
+
+print '<tr class="oddeven"><td>'.$langs->trans("SELLYOURSAAS_KEYFORHASH").'</td>';
+print '<td class="nowraponall">';
+print '<input type="password" class="width300" name="SELLYOURSAAS_KEYFORHASH" id="SELLYOURSAAS_KEYFORHASH" value="'.dolPrintHTMLForAttribute(getDolGlobalString('SELLYOURSAAS_KEYFORHASH')).'" autocomplete="new-password" spellcheck="false">';
+include_once DOL_DOCUMENT_ROOT.'/core/lib/security2.lib.php';
+if (function_exists('showEyeForField')) {
+	print '&nbsp;'.showEyeForField('eyeSELLYOURSAAS_KEYFORHASH', 'SELLYOURSAAS_KEYFORHASH');
+}
+if (!empty($conf->use_javascript_ajax) && empty($conf->dol_use_jmobile)) {
+	print '&nbsp;'.img_picto($langs->trans('Generate'), 'refresh', 'id="generate_keyforhash" class="linkobject"');
+	// Add a confirmation popup before generating and saving a new key
+	print $form->formconfirm($_SERVER["PHP_SELF"], $langs->trans('Generate'), $langs->trans('ConfirmGenerateNewKeyForHash'), 'confirm_setnewkeyforhash', '', 0, 'generate_keyforhash', 0, 500);
+}
+print '</td>';
+print '<td><span class="opacitymedium small">'.$langs->trans("SELLYOURSAAS_KEYFORHASHDesc").'</span></td>';
+print '</tr>';
+
 // Key to sign message on each deployment servers
 print '<tr class="liste_titre"><td colspan="3">Security for communication from master to deployment servers (Deprecated. Use instead a different key on each deployment server)</td></tr>';
 
 print '<tr class="oddeven"><td>'.$langs->trans("SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY").'</td>';
 print '<td class="nowraponall">';
-print '<input type="text" class="width300" name="SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY" id="SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY" value="'.getDolGlobalString('SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY').'">';
+print '<input type="password" class="width300" name="SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY" id="SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY" value="'.dolPrintHTMLForAttribute(getDolGlobalString('SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY')).'" autocomplete="new-password" spellcheck="false">';
+if (function_exists('showEyeForField')) {
+	print '&nbsp;'.showEyeForField('eyeSELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY', 'SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY');
+}
 if (!empty($conf->use_javascript_ajax)) {
-	// TODO Set the type of input in password and add a button "show"
-	print '&nbsp;'.img_picto($langs->trans('Generate'), 'refresh', 'id="generate_token" class="linkobject"');
-	// Add button to autosuggest a key
-	include_once DOL_DOCUMENT_ROOT.'/core/lib/security2.lib.php';
-	print dolJSToSetRandomPassword("SELLYOURSAAS_REMOTE_ACTION_SIGNATURE_KEY", "generate_token");
+	/*
+	print "\n<br>aaa&amp;b<b>b</b>b => \n";
+	print dolPrintHTMLForAttribute('aaa&amp;b<b>b</b>b');
+	print "\n<br>aaa&bbb => \n";
+	print dolPrintHTMLForAttribute('aaa&bbb');
+	*/
+	if (empty($conf->dol_use_jmobile)) {
+		print '&nbsp;'.img_picto($langs->trans('Generate'), 'refresh', 'id="generate_token" class="linkobject"');
+		// Add a confirmation popup before generating and saving a new key
+		print $form->formconfirm($_SERVER["PHP_SELF"], $langs->trans('Generate'), $langs->trans('ConfirmGenerateNewRemoteActionSignatureKey'), 'confirm_setnewremoteactionsignaturekey', '', 0, 'generate_token', 0, 500);
+	}
 }
 print '</td>';
 print '<td><span class="opacitymedium small">Define a value to add a security signature of messages. This key must also be added into all deployment servers into file /etc/sellyoursaas.conf on key "signature_key=..."</span></td>';

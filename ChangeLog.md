@@ -3,6 +3,8 @@
 
 ## 3.0 Unreleased
 
+* NEW Add command line tool sys.php to manage all command line tools
+* NEW Add a tab Instances on a server card
 * NEW Can use * in instance name for batch_customers.php script
 * NEW Add extrafield to store the list of enabled modules
 * NEW Add Profid (SIRET) in company profile. Ask to fill it if mandatory (For France).
@@ -63,8 +65,10 @@
 * FIX register.php/loginmyaccount.tpl.php/passwordforgotten.tpl.php's form area was never actually constrained to a fixed width (.center in myaccount.css only means text-align:center) - it stretched to the full page width instead of being centered. Constrained .customregistermain/.customregisterheader in dist/css/alt-myaccount-example.css, keeping the full-width colored banners (.page-header-top, div.block header) as originally designed.
 * FIX .customregisterheader's title was flushed to the left edge of the bar by justify-content:space-between, and its two lines (title/subtitle) no longer shared the same left edge (leftover text-align:center from .block.medium.center). Now centers the title within the bar (matching the default look) via absolute positioning, independent of the "already have an account" link's width on the right, in dist/css/alt-myaccount-example.css.
 * FIX dist/css/alt-myaccount-example.css was accidentally reverted to an older version by an unrelated manual merge on master (PR507) right after #511 landed - restored.
+* DOC Purge documentation
 * SEC When using ssh, a user can't see the OS and package information.
-
+* SEC several fixes
+ 
 
 ## 2.1
 

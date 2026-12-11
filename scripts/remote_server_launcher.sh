@@ -17,12 +17,12 @@
 export now=`date +'%Y-%m-%d %H:%M:%S'`
 
 echo
-echo "**** ${0}"
+echo "***** ${0}"
 #echo "${0} ${@}"
 #echo "# User id --------> $(id -u)"
 #echo "# Now ------------> $now"
 #echo "# PID ------------> ${$}"
-#echo "# PWD ------------> $PWD" 
+#echo "# PWD ------------> $PWD"
 #echo "# arguments ------> ${@}"
 #echo "# path to me -----> ${0}"
 #echo "# parent path ----> ${0%/*}"
@@ -88,7 +88,7 @@ fi
 
 if [ "x$1" == "xstop" ]; then
 	#killall socat
-	
+
 	pid=$(ps ax | grep "php -S $remoteserverlistenip" | grep -v grep | awk ' { print $1 } ')
 	if [ "x$pid" == "x" ]; then
 		echo Server not started
@@ -102,7 +102,7 @@ fi
 
 if [ "x$1" == "xstatus" ]; then
 	#killall socat
-	
+
 	pid=$(ps ax | grep "php -S $remoteserverlistenip" | grep -v grep | awk ' { print $1 } ')
 	if [ "x$pid" == "x" ]; then
 		echo Server not started

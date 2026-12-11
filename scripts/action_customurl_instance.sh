@@ -14,7 +14,7 @@ export now=`date +'%Y-%m-%d %H:%M:%S'`
 echo
 echo
 echo "####################################### ${0} ${1}"
-echo "${0} ${@}"
+echo "${0} ${1} ... (other parameters not shown, they contain passwords)"
 echo "# user id --------> $(id -u)"
 echo "# now ------------> $now"
 echo "# PID ------------> ${$}"
@@ -33,9 +33,8 @@ htdocsdir=`grep '^htdocsdir=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
 phpfpm=`grep '^phpfpm=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
 phpversion=`grep '^phpversion=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
 localip=`grep '^localip=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
-# Undocumented and easy to omit from /etc/sellyoursaas.conf on a new server - left empty, this
-# used to silently produce "<VirtualHost :443 :80>" (empty address), which apache2ctl configtest
-# then refuses to load at all, breaking deployall/suspend/unsuspend/custom-URL on that server.
+# Not always set in /etc/sellyoursaas.conf: an empty value produces "<VirtualHost :443 :80>",
+# which apache2ctl configtest refuses, so every vhost reload fails on that server.
 if [[ "x$localip" == "x" ]]; then
 	localip="*"
 fi
@@ -154,6 +153,8 @@ export VIRTUALHOSTHEAD=${35//£/ }
 if [ "x$VIRTUALHOSTHEAD" == "x-" ]; then
 	VIRTUALHOSTHEAD=""
 fi
+# Escape chars that have a special meaning in the replacement of a sed 's;;;' command, to avoid sed injection
+export VIRTUALHOSTHEADFORSED=$(printf '%s' "$VIRTUALHOSTHEAD" | tr -d '\r\n' | sed -e 's/[\\;&]/\\&/g')
 export ispaidinstance=${36}
 export SELLYOURSAAS_LOGIN_FOR_SUPPORT=${37}
 export directaccess=${38}
@@ -264,6 +265,19 @@ testorconfirm="confirm"
 # Create/Disable Apache virtual host
 if [[ "$mode" == "deploycustomurl" ]]; then
 
+	# Refuse to enable a vhost for a hostname already served by another enabled vhost (lock released at script exit)
+	#exec 9>/run/lock/sellyoursaas-vhost.lock
+	#flock -x 9
+	#for hostnametocheck in $customurl; do
+	#	for enabledconf in /etc/apache2/sellyoursaas-online/*.conf; do
+	#		[[ -e "$enabledconf" && "$enabledconf" != "/etc/apache2/sellyoursaas-online/$fqn.custom.conf" ]] || continue
+	#		if awk -v requested="${hostnametocheck,,}" 'tolower($1) == "servername" || tolower($1) == "serveralias" { for (i = 2; i <= NF; i++) { h = tolower($i); sub(/:[0-9]+$/, "", h); if (h == requested) found = 1 } } END { exit(found ? 0 : 1) }' "$enabledconf"; then
+	#			echo "Error: hostname $hostnametocheck is already used by the enabled virtual host $enabledconf"
+	#			exit 79
+	#		fi
+	#	done
+	#done
+
 	# Delete old custom conf file
 	export apacheconf="/etc/apache2/sellyoursaas-available/$fqn.custom.conf"
 	echo `date +'%Y-%m-%d %H:%M:%S'`" ***** Create a new apache conf $apacheconf from $vhostfile"
@@ -303,7 +317,7 @@ if [[ "$mode" == "deploycustomurl" ]]; then
 				  sed -e "s/__osUsername__/$osusername/g" | \
 				  sed -e "s/__osGroupname__/$osusername/g" | \
 				  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 				  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 				  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 				  sed -e "s;__SELLYOURSAAS_LOGIN_FOR_SUPPORT__;$SELLYOURSAAS_LOGIN_FOR_SUPPORT;g" | \

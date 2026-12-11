@@ -14,7 +14,7 @@ export now=`date +'%Y-%m-%d %H:%M:%S'`
 echo
 echo
 echo "####################################### ${0} ${1}"
-echo "${0} ${@}"
+echo "${0} ${1} ... (other parameters not shown, they contain passwords)"
 echo "# user id --------> $(id -u)"
 echo "# now ------------> $now"
 echo "# PID ------------> ${$}"
@@ -34,9 +34,8 @@ htdocsdir=`grep '^htdocsdir=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
 phpfpm=`grep '^phpfpm=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
 phpversion=`grep '^phpversion=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
 localip=`grep '^localip=' /etc/sellyoursaas.conf | cut -d '=' -f 2`
-# Undocumented and easy to omit from /etc/sellyoursaas.conf on a new server - left empty, this
-# used to silently produce "<VirtualHost :443 :80>" (empty address), which apache2ctl configtest
-# then refuses to load at all, breaking deployall/suspend/unsuspend/custom-URL on that server.
+# Not always set in /etc/sellyoursaas.conf: an empty value produces "<VirtualHost :443 :80>",
+# which apache2ctl configtest refuses, so every vhost reload fails on that server.
 if [[ "x$localip" == "x" ]]; then
 	localip="*"
 fi
@@ -172,6 +171,8 @@ export VIRTUALHOSTHEAD=${35//£/ }
 if [ "x$VIRTUALHOSTHEAD" == "x-" ]; then
 	VIRTUALHOSTHEAD=""
 fi
+# Escape chars that have a special meaning in the replacement of a sed 's;;;' command, to avoid sed injection
+export VIRTUALHOSTHEADFORSED=$(printf '%s' "$VIRTUALHOSTHEAD" | tr -d '\r\n' | sed -e 's/[\\;&]/\\&/g')
 export ispaidinstance=${36}
 export SELLYOURSAAS_LOGIN_FOR_SUPPORT=${37}
 export directaccess=${38}
@@ -344,7 +345,7 @@ if [[ "$mode" == "rename" ]]; then
 			  sed -e "s/__osUsername__/$osusername/g" | \
 			  sed -e "s/__osGroupname__/$osusername/g" | \
 			  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-			  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+			  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 			  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 			  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 			  sed -e "s;__SELLYOURSAAS_LOGIN_FOR_SUPPORT__;$SELLYOURSAAS_LOGIN_FOR_SUPPORT;g" | \
@@ -429,15 +430,16 @@ if [[ "$mode" == "rename" ]]; then
 				if [[ ! -d $instancedir$htdocsdir/.well-known ]]; then
                 	echo "mkdir $instancedir$htdocsdir/.well-known"
                 	mkdir $instancedir$htdocsdir/.well-known
-                	echo "chown $osusername:$osusername $instancedir$htdocsdir/.well-known"
-					chown $osusername:$osusername $instancedir$htdocsdir/.well-known
+                	echo "chown -h $osusername:$osusername $instancedir$htdocsdir/.well-known"
+					# -h so a symbolic link set by the instance user is not followed (mkdir fails if it points to a file)
+					chown -h $osusername:$osusername $instancedir$htdocsdir/.well-known
 				fi
 
 				if [[ ! -d $instancedir$htdocsdir/.well-known/acme-challenge ]]; then
                 	echo "mkdir $instancedir$htdocsdir/.well-known/acme-challenge"
                 	mkdir $instancedir$htdocsdir/.well-known/acme-challenge
-                	echo "chown $osusername:$osusername $instancedir$htdocsdir/.well-known/acme-challenge"
-					chown $osusername:$osusername $instancedir$htdocsdir/.well-known/acme-challenge
+                	echo "chown -h $osusername:$osusername $instancedir$htdocsdir/.well-known/acme-challenge"
+					chown -h $osusername:$osusername $instancedir$htdocsdir/.well-known/acme-challenge
 				fi
 
 
@@ -500,7 +502,7 @@ if [[ "$mode" == "rename" ]]; then
 						  sed -e "s/RewriteEngine on/RewriteEngine $SSLON/ig" | \
 						  sed -e "s/RewriteEngine off/RewriteEngine $SSLON/ig" | \
 						  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-						  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+						  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 						  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 						  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 						  sed -e "s;__SELLYOURSAAS_LOGIN_FOR_SUPPORT__;$SELLYOURSAAS_LOGIN_FOR_SUPPORT;g" | \
@@ -648,7 +650,7 @@ if [[ "$mode" == "rename" ]]; then
 				  sed -e "s/RewriteEngine on/RewriteEngine $SSLON/ig" | \
 				  sed -e "s/RewriteEngine off/RewriteEngine $SSLON/ig" | \
 				  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 				  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 				  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 				  sed -e "s;__SELLYOURSAAS_LOGIN_FOR_SUPPORT__;$SELLYOURSAAS_LOGIN_FOR_SUPPORT;g" | \
@@ -799,7 +801,7 @@ if [[ "$mode" == "suspend" || $mode == "suspendmaintenance" || $mode == "suspend
 			  sed -e "s/__osUsername__/$osusername/g" | \
 			  sed -e "s/__osGroupname__/$osusername/g" | \
 			  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-			  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+			  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 			  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 			  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 			  sed -e "s;__SELLYOURSAAS_LOGIN_FOR_SUPPORT__;$SELLYOURSAAS_LOGIN_FOR_SUPPORT;g" | \
@@ -957,7 +959,7 @@ if [[ "$mode" == "suspend" || $mode == "suspendmaintenance" || $mode == "suspend
 				  sed -e "s/__osUsername__/$osusername/g" | \
 				  sed -e "s/__osGroupname__/$osusername/g" | \
 				  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 			  	  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 			  	  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 			  	  sed -e "s;__SELLYOURSAAS_LOGIN_FOR_SUPPORT__;$SELLYOURSAAS_LOGIN_FOR_SUPPORT;g" | \
@@ -1065,7 +1067,7 @@ if [[ "$mode" == "unsuspend" ]]; then
 			  sed -e "s/__osUsername__/$osusername/g" | \
 			  sed -e "s/__osGroupname__/$osusername/g" | \
 			  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-			  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+			  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 			  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 			  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 			  sed -e "s;__webMyAccount__;$SELLYOURSAAS_ACCOUNT_URL;g" | \
@@ -1219,7 +1221,7 @@ if [[ "$mode" == "unsuspend" ]]; then
 				  sed -e "s/__osUsername__/$osusername/g" | \
 				  sed -e "s/__osGroupname__/$osusername/g" | \
 				  sed -e "s;__osUserPath__;$targetdir/$osusername/$dbname;g" | \
-				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEAD;g" | \
+				  sed -e "s;__VirtualHostHead__;$VIRTUALHOSTHEADFORSED;g" | \
 				  sed -e "s;__AllowOverride__;$ALLOWOVERRIDE;g" | \
 				  sed -e "s;__IncludeFromContract__;$INCLUDEFROMCONTRACT;g" | \
 				  sed -e "s;__webMyAccount__;$SELLYOURSAAS_ACCOUNT_URL;g" | \

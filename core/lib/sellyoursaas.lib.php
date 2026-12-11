@@ -203,8 +203,14 @@ function getListOfLinks($object, $lastloginadmin, $lastpassadmin)
 				$urlmyaccount = preg_replace('/' . getDolGlobalString('SELLYOURSAAS_MAIN_DOMAIN_NAME').'/', $thirdparty->array_options['options_domain_registration_page'], $urlmyaccount);
 			}
 		}
-		$dol_login_hash=dol_hash(getDolGlobalString('SELLYOURSAAS_KEYFORHASH') . $thirdparty->email.dol_print_date(dol_now(), 'dayrfc'), 5);	// hash is valid one hour
-		$url=$urlmyaccount.'?mode=logout_dashboard&password=&username='.urlencode($thirdparty->email).'&login_hash='.urlencode($dol_login_hash);	// Note that password may have change and not being the one of dolibarr admin user
+		$magiclinkkey = getDolGlobalString('SELLYOURSAAS_KEYFORHASH');
+		if (dol_strlen($magiclinkkey) >= 32) {
+			$dol_login_hash=dol_hash($magiclinkkey . $thirdparty->email.dol_print_date(dol_now(), 'dayrfc'), 5);	// hash is valid one hour
+			$url=$urlmyaccount.'?mode=logout_dashboard&password=&username='.urlencode($thirdparty->email).'&login_hash='.urlencode($dol_login_hash);	// Note that password may have change and not being the one of dolibarr admin user
+		} else {
+			// No magic login link without a strong secret key
+			$url=$urlmyaccount.'?mode=logout_dashboard&username='.urlencode($thirdparty->email);
+		}
 	}
 
 	$link = '<input type="text" class="quatrevingtpercentminusx" value="'.$url.'" spellcheck="false"> <a class="wordwrap" href="'.$url.'" target="_blank" id="dashboardlink">'.img_picto('', 'globe').'</a>';
@@ -268,16 +274,20 @@ function getListOfLinks($object, $lastloginadmin, $lastpassadmin)
 
 	$links.='<br>'."\n";
 
+	$links.='<div class="info">'."\n";
+
 	// SSH
 	$sshconnectstring='ssh '.$object->username_os.'@'.$object->hostname_os;
 	$links.='<span class="fa fa-terminal"></span> SSH connect string: ';
 	$links.='<input type="text" name="sshconnectstring" id="sshconnectstring" value="'.dol_escape_htmltag($sshconnectstring).'" class="maxwidth250" spellcheck="false">';
+	$links .= showValueWithClipboardCPButton($sshconnectstring, 0, 'none');
 	if ($conf->use_javascript_ajax) {
 		$links.=ajax_autoselect('sshconnectstring');
 	}
-	$links.=' &nbsp; '.$langs->trans("or").' SU: ';
+	$links.='<br><span class="fa fa-terminal"></span> SU connect string: ';
 	$sustring='su '.$object->username_os;
 	$links.='<input type="text" name="sustring" id="sustring" value="'.$sustring.'" class="maxwidth200" spellcheck="false">';
+	$links .= showValueWithClipboardCPButton($sustring, 0, 'none');
 	if ($conf->use_javascript_ajax) {
 		$links.=ajax_autoselect('sustring');
 	}
@@ -288,16 +298,20 @@ function getListOfLinks($object, $lastloginadmin, $lastpassadmin)
 	//$sftpconnectstring=$object->username_os.':'.$object->password_web.'@'.$object->hostname_os.$conf->global->DOLICLOUD_EXT_HOME.'/'.$object->username_os.'/'.preg_replace('/_([a-zA-Z0-9]+)$/','',$object->database_db);
 	$sftpconnectstring='sftp://'.$object->username_os.'@'.$object->hostname_os.'/' . getDolGlobalString('DOLICLOUD_INSTANCES_PATH').'/'.$object->username_os.'/'.preg_replace('/_([a-zA-Z0-9]+)$/', '', $object->database_db);
 	$links.='<span class="fa fa-terminal"></span> SFTP connect string: ';
-	$links.='<input type="text" name="sftpconnectstring" id="sftpconnectstring" value="'.dol_escape_htmltag($sftpconnectstring).'" spellcheck="false"><br>';
+	$links.='<input type="text" name="sftpconnectstring" id="sftpconnectstring" value="'.dol_escape_htmltag($sftpconnectstring).'" spellcheck="false">';
+	$links .= showValueWithClipboardCPButton($sftpconnectstring, 0, 'none');
+	$links.='<br>';
 	if ($conf->use_javascript_ajax) {
 		$links.=ajax_autoselect('sftpconnectstring');
 	}
 	//$links.='<br>';
 
 	// MySQL
-	$mysqlconnectstring='mysql -A -C -u '.$object->username_db.' -p\''.$object->password_db.'\' -h '.$object->hostname_db.' -D '.$object->database_db;
+	$mysqlconnectstring='mysql -A -C -u '.$object->username_db.' -p\''.$object->password_db.'\' -h '.$object->hostname_db.' -D '.$object->database_db.' --skip-ssl';
 	$links.='<span class="fa fa-database"></span> Mysql connect string: ';
-	$links.='<input type="text" name="mysqlconnectstring" id="mysqlconnectstring" value="'.dol_escape_htmltag($mysqlconnectstring).'" spellcheck="false"><br>';
+	$links.='<input type="text" name="mysqlconnectstring" id="mysqlconnectstring" value="'.dol_escape_htmltag($mysqlconnectstring).'" spellcheck="false">';
+	$links .= showValueWithClipboardCPButton($mysqlconnectstring, 0, 'none');
+	$links.='<br>';
 	if ($conf->use_javascript_ajax) {
 		$links.=ajax_autoselect('mysqlconnectstring');
 	}
@@ -311,17 +325,21 @@ function getListOfLinks($object, $lastloginadmin, $lastpassadmin)
 	$jdbcconnectstring='jdbc:mysql://'.$object->hostname_db.'/';
 	//$jdbcconnectstring.=$object->database_db;
 	$links.='<span class="fa fa-database"></span> JDBC connect string: ';
-	$links.='<input type="text" name="jdbcconnectstring" id="jdbcconnectstring" value="'.dol_escape_htmltag($jdbcconnectstring).'" spellcheck="false"><br>';
+	$links.='<input type="text" name="jdbcconnectstring" id="jdbcconnectstring" value="'.dol_escape_htmltag($jdbcconnectstring).'" spellcheck="false">';
+	$links .= showValueWithClipboardCPButton($jdbcconnectstring, 0, 'none');
+	$links.='<br>';
 	if ($conf->use_javascript_ajax) {
 		$links.=ajax_autoselect('jdbcconnectstring');
 	}
+
+	$links.='</div>'."\n";
 
 	$links.='<br>';
 	$links.='<br>';
 
 	$dirforexampleforsources = preg_replace('/__DOL_DATA_ROOT__/', DOL_DATA_ROOT, preg_replace('/\/htdocs\/?$/', '', $tmppackage->srcfile1));
 
-	$upgradestring=getDolGlobalString('DOLICLOUD_SCRIPTS_PATH') . '/rsync_instance.php '.$dirforexampleforsources.' '.$object->hostname_os;
+	$upgradestring=getDolGlobalString('DOLICLOUD_SCRIPTS_PATH') . '/master_rsync_instance.php '.$dirforexampleforsources.' '.$object->hostname_os;
 
 	$purgestring=DOL_DATA_ROOT.'/../dev/initdata/purge-data.php test (all|option) (all|YYYY-MM-DD) mysqli '.$object->hostname_db.' '.$object->username_db.' '.$object->password_db.' '.$object->database_db.' '.($object->database_port ? $object->database_port : 3306);
 
@@ -406,10 +424,11 @@ function getListOfLinks($object, $lastloginadmin, $lastpassadmin)
 	$links.='<br>';
 
 	// Deploy module command
-	$deploymodulestring = getDolGlobalString('DOLICLOUD_SCRIPTS_PATH').'/deployment_deploy_module.php test PRODUCTREF '.$object->ref_customer.' onlypaid '.(empty($conf->file->instance_unique_id) ? 'masteruniquekey' : $conf->file->instance_unique_id);
+	// The master unique key is a secret: with "-" it is prompted (read on stdin), so it is not shown here, nor in shell history or ps
+	$deploymodulestring = getDolGlobalString('DOLICLOUD_SCRIPTS_PATH').'/deployment_deploy_module.php test PRODUCTREF '.$object->ref_customer.' onlypaid -';
 	$links.='<span class="fa fa-cubes"></span> ';
 	$links.=$langs->trans("UpgradeAModule");
-	$links.='<span class="opacitymedium"> (to run as root on the deployment server, replace "test" with "confirm" to execute really)</span><br>';
+	$links.='<span class="opacitymedium"> (to run as root on the deployment server, replace "test" with "confirm" to execute really, the master unique key will be prompted)</span><br>';
 	$links.='<input type="text" id="deploymodulestring" name="deploymodulestring" value="'.dol_escape_htmltag($deploymodulestring).'" class="quatrevingtpercent" spellcheck="false"><br>';
 	if ($conf->use_javascript_ajax) {
 		$links.=ajax_autoselect("deploymodulestring", 0);

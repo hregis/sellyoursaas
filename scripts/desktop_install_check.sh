@@ -15,8 +15,8 @@ export YELLOW='\033[0;33m'
 
 
 if [ "x$1" == "x" ]; then
-   echo "Usage:   $0  hostfile  [hostgrouporname]  (apache|php70|php72|php74|php80|php81|php82|php83|php84)"
-   echo "         [hostgrouporname] can be 'master', 'deployment' or list separated with comma like 'master,deployment' (default)"
+   echo "Usage:   $0  hostfile  [hostgrouporname]  (apache|php74|php80|php81|php82|php83|php84)"
+   echo "         [hostgrouporname] can be 'master', 'deployment' or list separated with comma like 'master,deployment'"
    echo "Example: $0  myhostfile  master,deployment"
    echo "Example: $0  myhostfile  withX.mysellyoursaasdomain.com"
    exit 1
@@ -29,12 +29,6 @@ fi
 
 if [ "x$3" == "xall" ]; then
 	all=1
-fi
-if [ "x$3" == "xphp70" ]; then
-	php70=1
-fi
-if [ "x$3" == "xphp72" ]; then
-	php72=1
 fi
 if [ "x$3" == "xphp74" ]; then
 	php74=1
@@ -67,6 +61,14 @@ if [ "x$target" == "xremotebackup" ]; then
 	exit 2
 fi
 
+# Check if 'askvault' was passed as argument to use --ask-vault-pass instead of -K for become password
+askvault=""
+for arg in "$@"; do
+	if [ "x$arg" == "xaskvault" ] || [ "x$arg" == "xaskvault=1" ]; then
+		askvault="1"
+	fi
+done
+
 export currentpath=$(dirname "$0")
 
 cd $currentpath/ansible
@@ -79,10 +81,6 @@ pwd
 
 if [ "x$all" == "x1" ]; then
 	command='ansible-playbook -K launch_install_check.yml -i hosts-'$1' -e "target='$target' apache='1' php74='1'"'
-elif [ "x$php70" == "x1" ]; then
-	command='ansible-playbook -K launch_install_check.yml -i hosts-'$1' -e "target='$target' php70='1'"'
-elif [ "x$php72" == "x1" ]; then
-	command='ansible-playbook -K launch_install_check.yml -i hosts-'$1' -e "target='$target' php72='1'"'
 elif [ "x$php74" == "x1" ]; then
 	command='ansible-playbook -K launch_install_check.yml -i hosts-'$1' -e "target='$target' php74='1'"'
 elif [ "x$php80" == "x1" ]; then
@@ -101,6 +99,9 @@ else
 	command='ansible-playbook -K launch_install_check.yml -i hosts-'$1' -e "target='$target'"'
 fi
 
+if [ "x$askvault" == "x1" ]; then
+	command=${command/"-K"/"--ask-vault-pass"}
+fi
 echo "$command"
 eval $command
 

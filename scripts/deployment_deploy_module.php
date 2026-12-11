@@ -175,6 +175,13 @@ $productref=isset($argv[2]) ? $argv[2] : '';
 $instancefilter = isset($argv[3]) ? $argv[3] : '';
 $allowdeployforfree = isset($argv[4]) ? $argv[4] : 'onlypaid';
 $decryptkey = isset($argv[5]) ? $argv[5] : '';
+if ($decryptkey == '-') {
+	// Read the secret key on stdin, so it is not visible in the process list nor in the shell history
+	if (function_exists('posix_isatty') && posix_isatty(STDIN)) {
+		print "Enter the master unique key: ";
+	}
+	$decryptkey = trim((string) fgets(STDIN));
+}
 if (isset($argv[6])) {
 	$tmp = $argv[6];
 	if (strlen($tmp) == 2) {
@@ -219,6 +226,7 @@ if (empty($productref)) {
 	print "\n";
 	print "Usage:   ".$script_file." test|confirm productref instancefilter onlypaid|alsotrial masteruniquekey [countrycode] [nocache]\n";
 	print "Example: ".$script_file." test TESTMODULE 'aa*' onlypaid abc123456789 FR\n";
+	print "Use - as masteruniquekey to read it from stdin (recommended, so it is not visible in the process list nor in the shell history).\n";
 	print "Return code: 0 if success, <> 0 if error\n";
 	print "\n";
 	exit(-1);
@@ -574,7 +582,7 @@ if ($resql) {
 						$error++;
 					}
 
-					$ADDEINVOICESETUP = ($product->ref == 'DOLICLOUD-MOD-EInvoicing' ? 1 : 0);
+					$ADDEINVOICESETUP = (preg_match('/einvoicing/i', $product->ref) ? 1 : 0);
 					if ($ADDEINVOICESETUP) {
 						$localhostnamedb = 'localhost';
 						$dbinstance = getDoliDBInstance($type_db, $localhostnamedb, $username_db, $password_db, $database_db, $port_db);
@@ -584,7 +592,7 @@ if ($resql) {
 								'EINVOICING_PDP' => 'SUPERPDPViaPartner',	// Set the AP provider
 								'EINVOICING_LIVE' => 1,
 								'EINVOICING_SUPERPDP_VIAPARTNER' => dolibarr_get_const($dbmaster, 'EINVOICING_SUPERPDP_VIAPARTNER_TEMPLATE'),						// Example: 'DoliCloud'
-								'EINVOICING_SUPERPDP_VIAPARTNER_OAUTH_URL' => dolibarr_get_const($dbmaster, 'EINVOICING_SUPERPDP_VIAPARTNER_OAUTH_URL_TEMPLATE'),	// Example: 'https://admin.nltechno.com/custom/einvoicing/public/proxy_oauth.php'
+								'EINVOICING_SUPERPDP_VIAPARTNER_OAUTH_URL' => dolibarr_get_const($dbmaster, 'EINVOICING_SUPERPDP_VIAPARTNER_OAUTH_URL_TEMPLATE'),	// Example: 'https://admin.myserver.com/custom/einvoicing/public/proxy_oauth.php'
 								'EINVOICING_DISABLE_SYNC_DOLI_TO_AP' => '1'
 							);
 
@@ -653,21 +661,60 @@ if ($resql) {
 								$dbinstance->query($sql10);
 							}
 							$sql11 = 'ALTER TABLE llx_einvoicing_call MODIFY COLUMN request_body mediumtext;';
-							print "Run sql10 ".$sql11."\n";
+							print "Run sql11 ".$sql11."\n";
 							if ($mode == "confirm") {
 								$dbinstance->query($sql11);
 							}
 							$sql12 = 'ALTER TABLE llx_einvoicing_call MODIFY COLUMN response mediumtext;';
-							print "Run sql10 ".$sql12."\n";
+							print "Run sql12 ".$sql12."\n";
 							if ($mode == "confirm") {
 								$dbinstance->query($sql12);
 							}
 							$sql13 = 'ALTER TABLE llx_einvoicing_call MODIFY COLUMN processing_result mediumtext;';
-							print "Run sql10 ".$sql13."\n";
+							print "Run sql13 ".$sql13."\n";
 							if ($mode == "confirm") {
 								$dbinstance->query($sql13);
 							}
 
+							// Update the note of constant MAIN_MODULE_EINVOICING with the version of module at time of deployment
+							$einvoicingmoduleversion = 'unknown';
+							foreach ($deployarray as $deploy) {
+								if (empty($deploy["src"])) {
+									continue;
+								}
+								// The VERSION file in src contains the raw module version, for example 1.5.0
+								$versionfile = $deploy["src"]."/VERSION";
+								if (dol_is_file($versionfile)) {
+									print "Search in file ".$versionfile."\n";
+									$contentfile = trim(file_get_contents($versionfile));
+									if (!empty($contentfile)) {
+										print "File found with version ".$contentfile."\n";
+										$einvoicingmoduleversion = $contentfile;
+										break;
+									}
+								}
+								$arrayofdescriptortofile = array($deploy["src"]."/core/modules/modEInvoicing.class.php", $deploy["src"]."/einvoicing/core/modules/modEInvoicing.class.php");
+								foreach ($arrayofdescriptortofile as $descriptortofile) {
+									print "Search in file ".$descriptortofile."\n";
+									if (dol_is_file($descriptortofile)) {
+										print "File found\n";
+										$contentfile = file_get_contents($descriptortofile);
+										$reg = array();
+										if (preg_match('/\$this->version\s*=\s*[\'"]([^\'"]+)[\'"]/', $contentfile, $reg)) {
+											$einvoicingmoduleversion = $reg[1];
+											break 2;
+										}
+									} else {
+										print "File NOT found\n";
+									}
+								}
+							}
+							$noteofconstant = json_encode(array('authorid' => "0", 'ip' => "127.0.0.1", 'lastactivationversion' => $einvoicingmoduleversion));
+							$sql14 = "UPDATE llx_const SET note = '".$dbinstance->escape($noteofconstant)."' WHERE name = '".$dbinstance->escape('MAIN_MODULE_EINVOICING')."'";
+							print "Run sql14 ".$sql14."\n";
+							if ($mode == "confirm") {
+								$dbinstance->query($sql14);
+							}
 
 							if ($mode != "confirm") {
 								print "Rollback\n";
@@ -701,7 +748,7 @@ if ($resql) {
 	}
 } else {
 	$error++;
-	$nboferrors++;
+	//$nboferrors++;
 	dol_print_error($db);
 }
 

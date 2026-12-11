@@ -14,7 +14,7 @@ export now=`date +'%Y-%m-%d %H:%M:%S'`
 echo
 echo
 echo "####################################### ${0} ${1}"
-echo "${0} ${@}"
+echo "${0} ${1} ... (other parameters not shown, they contain passwords)"
 echo "# user id --------> $(id -u)"
 echo "# now ------------> $now"
 echo "# PID ------------> ${$}"
@@ -147,6 +147,10 @@ fi
 export dirforexampleforsources=${43}
 export laststableupgradeversion=${44}
 export lastversiondolibarrinstance=${45}
+if [[ ! "$laststableupgradeversion" =~ ^[0-9]+$ || ! "$lastversiondolibarrinstance" =~ ^[0-9]+$ ]]; then
+	echo "Invalid parameter 44 or 45 - versions must be integers" 1>&2
+	exit 45
+fi
 
 export CUSTOMDOMAIN=${46}
 
@@ -194,6 +198,7 @@ fi
 export archivenotfounddirwithsources=0
 
 # For debug
+echo
 echo `date +'%Y-%m-%d %H:%M:%S'`" input params for $0:"
 echo "mode = $mode"
 echo "osusername = $osusername"
@@ -201,6 +206,7 @@ echo "ospassword = XXXXXX"
 echo "instancename = $instancename"
 echo "domainname = $domainname"
 echo "fileforconfig1 = $fileforconfig1"
+echo "dirwithsources1 = $dirwithsources1"
 echo "targetdir = $targetdir"
 echo "EMAILTO = $EMAILTO"
 echo "REMOTEIP = $REMOTEIP"
@@ -222,6 +228,7 @@ echo "directaccess = $directaccess"
 echo "sshaccesstype = $sshaccesstype"
 echo "ErrorLog = $ErrorLog"
 
+echo
 echo `date +'%Y-%m-%d %H:%M:%S'`" calculated params:"
 echo "templatesdir (from parameters) = $templatesdir"
 echo "instancedir (from parameters) = $instancedir"
@@ -231,6 +238,7 @@ echo "CRONHEAD = $CRONHEAD"
 echo "dirforexampleforsources = $dirforexampleforsources"
 echo "laststableupgradeversion = $laststableupgradeversion"
 echo "lastversiondolibarrinstance = $lastversiondolibarrinstance"
+echo
 
 
 MYSQL=`which mysql`
@@ -253,9 +261,46 @@ if [[ "$mode" == "upgrade" ]];then
 		echo "Version too old."
 		exit 220
 	fi
+
+	# The instance user owns $targetdir/$osusername, so $dbname may have been replaced by a symbolic link to redirect
+	# actions done as root. So we go into the instance dir and check it is the real one before working on it.
+	realinstancedir="$(realpath "$targetdir")/$osusername/$dbname"
+	function cdrealinstancedir() {
+		cd "$instancedir/" || exit 225
+		if [ "$(pwd -P)" != "$realinstancedir" ]; then
+			echo "Error: $instancedir is not the real directory $realinstancedir (symbolic link ?)"
+			exit 225
+		fi
+	}
+	# Create the local cache /tmp/cache<dirwithsources>.tar.zst|.tgz if it does not exist, the same way as action_deploy_undeploy.sh does.
+	# Files are written into a temporary file then renamed, so a failed or interrupted copy never leaves a truncated cache.
+	function createlocalcacheifmissing() {
+		local dirwithsources="$1"
+		if [ -z "$dirwithsources" ] || [ -f "/tmp/cache$dirwithsources.tar.zst" ] || [ -f "/tmp/cache$dirwithsources.tgz" ]; then
+			return 0
+		fi
+		echo "$(date +'%Y-%m-%d %H:%M:%S') Local cache does not exists, we create local cache from NFS dir"
+		mkdir -p "/tmp/cache$dirwithsources"
+		if [ -f "$dirwithsources.tar.zst" ]; then
+			echo "cp $dirwithsources.tar.zst /tmp/cache$dirwithsources.tar.zst"
+			cp "$dirwithsources.tar.zst" "/tmp/cache$dirwithsources.tar.zst.tmp$$" && mv -f "/tmp/cache$dirwithsources.tar.zst.tmp$$" "/tmp/cache$dirwithsources.tar.zst"
+		elif [ -f "$dirwithsources.tgz" ]; then
+			echo "cp $dirwithsources.tgz /tmp/cache$dirwithsources.tgz"
+			cp "$dirwithsources.tgz" "/tmp/cache$dirwithsources.tgz.tmp$$" && mv -f "/tmp/cache$dirwithsources.tgz.tmp$$" "/tmp/cache$dirwithsources.tgz"
+		else
+			echo "cd $dirwithsources/. && tar c -I gzip --exclude-vcs --exclude-from=$scriptdir/git_update_sources.exclude -f /tmp/cache$dirwithsources.tgz ."
+			# Run into a subshell so the current dir stays the checked instance dir (used later by chown -R .)
+			(cd "$dirwithsources/." && tar c -I gzip --exclude-vcs --exclude-from="$scriptdir/git_update_sources.exclude" -f "/tmp/cache$dirwithsources.tgz.tmp$$" .) && mv -f "/tmp/cache$dirwithsources.tgz.tmp$$" "/tmp/cache$dirwithsources.tgz"
+		fi
+		rm -f "/tmp/cache$dirwithsources.tar.zst.tmp$$" "/tmp/cache$dirwithsources.tgz.tmp$$"
+	}
+
+	echo `date +'%Y-%m-%d %H:%M:%S'`" cd $instancedir/ and check it is a real directory"
+	cdrealinstancedir
 	if [ -d "$dirforexampleforsources" ]
 	then
 		# First try with sourcefile.tar.zst/.tgz that is into tmp cache dir /tmp/cache/home/admin/wwwroot/dolibarr_documents/sellyoursaas/git/xxx.tar.zst/.tgz
+		# If this cache file does not exists, we try to create it from the NFS dir (like during deployment).
 		# If cache file does not exists, use the archive file into NFS dir $dirforexampleforsources/ with tar -I zstd -xf sourcefile.tar.zst --directory $targetdirwithsources1/
 		# If archive file not found, do the rsync.
 
@@ -263,19 +308,20 @@ if [[ "$mode" == "upgrade" ]];then
 		if [ -d $dirwithsources1 ]; then
 			if [[ "x$targetdirwithsources1" != "x" ]]; then
 				mkdir -p $targetdirwithsources1
+				createlocalcacheifmissing "$dirwithsources1"
 				if [[ -f /tmp/cache$dirwithsources1.tar.zst ]]; then
 					echo `date +'%Y-%m-%d %H:%M:%S'`" Local zst cache found for src 1. We use it with: tar -I zstd -xf /tmp/cache$dirwithsources1.tar.zst --directory $targetdirwithsources1/"
 					tar -I zstd -xf /tmp/cache$dirwithsources1.tar.zst --directory $targetdirwithsources1/
 				else
-					echo "No cache file /tmp/cache$dirwithsources1.tar.zst found";
+					echo "Cache file /tmp/cache$dirwithsources1.tar.zst not found";
 					if [ -f /tmp/cache$dirwithsources1.tgz ]; then
 						echo `date +'%Y-%m-%d %H:%M:%S'`" Local tgz cache found for src 1. We use it with: tar -xzf /tmp/cache$dirwithsources1.tgz --directory $targetdirwithsources1/"
 						tar -xzf /tmp/cache$dirwithsources1.tgz --directory $targetdirwithsources1/
 					else
-						echo "No cache file /tmp/cache$dirwithsources1.tgz found";
+						echo "Cache file /tmp/cache$dirwithsources1.tgz not found";
 						# If local cache does not exists
 						if [ -f $dirwithsources1.tar.zst ]; then
-							echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache not found for src 1. We try with with remote archive with: tar -I zstd -xf $dirwithsources1.tat.zst --directory $targetdirwithsources1/"
+							echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache not found for src 1. We found and will use the remote archive with: tar -I zstd -xf $dirwithsources1.tar.zst --directory $targetdirwithsources1/"
 							tar -I zstd -xf $dirwithsources1.tar.zst --directory $targetdirwithsources1/
 						else
 							echo `date +'%Y-%m-%d %H:%M:%S'`" Remote archive not found for dirwithsources1 (".$dirwithsources1.tar.zst." not found)."
@@ -293,19 +339,20 @@ if [[ "$mode" == "upgrade" ]];then
 		if [ ! $archivenotfounddirwithsources -eq 1 ] && [ -d $dirwithsources2 ]; then
 			if [[ "x$targetdirwithsources2" != "x" ]]; then
 				mkdir -p $targetdirwithsources2
+				createlocalcacheifmissing "$dirwithsources2"
 				if [[ -f /tmp/cache$dirwithsources2.tar.zst ]]; then
 					echo `date +'%Y-%m-%d %H:%M:%S'`" Local zst cache found for src 2. We use it with: tar -I zstd -xf /tmp/cache$dirwithsources2.tar.zst --directory $targetdirwithsources2/"
 					tar -I zstd -xf /tmp/cache$dirwithsources2.tar.zst --directory $targetdirwithsources2/
 				else
-					echo "No cache file /tmp/cache$dirwithsources2.tar.zst found";
+					echo "Cache file /tmp/cache$dirwithsources2.tar.zst not found";
 					if [ -f /tmp/cache$dirwithsources2.tgz ]; then
 						echo `date +'%Y-%m-%d %H:%M:%S'`" Local tgz cache found for src 2. We use it with: tar -xzf /tmp/cache$dirwithsources2.tgz --directory $targetdirwithsources2/"
 						tar -xzf /tmp/cache$dirwithsources2.tgz --directory $targetdirwithsources2/
 					else
-						echo "No cache file /tmp/cache$dirwithsources2.tgz found";
+						echo "Cache file /tmp/cache$dirwithsources2.tgz not found";
 						# If local cache does not exists
 						if [ -f $dirwithsources2.tar.zst ]; then
-							echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache not found for src 2. We try with with remote archive with: tar -I zstd -xf $dirwithsources2.tar.zst --directory $targetdirwithsources2/"
+							echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache not found for src 2. We found and will use the remote archive with: tar -I zstd -xf $dirwithsources2.tar.zst --directory $targetdirwithsources2/"
 							tar -I zstd -xf $dirwithsources2.tar.zst --directory $targetdirwithsources2/
 						else
 							echo `date +'%Y-%m-%d %H:%M:%S'`" Remote archive not found for dirwithsources2 (".$dirwithsources2.tar.zst." not found)."
@@ -321,19 +368,20 @@ if [[ "$mode" == "upgrade" ]];then
 		if [ ! $archivenotfounddirwithsources -eq 1 ] && [ -d $dirwithsources3 ]; then
 			if [[ "x$targetdirwithsources3" != "x" ]]; then
 				mkdir -p $targetdirwithsources3
+				createlocalcacheifmissing "$dirwithsources3"
 				if [[ -f /tmp/cache$dirwithsources3.tar.zst ]]; then
 					echo `date +'%Y-%m-%d %H:%M:%S'`" Local zst cache found for src 3. We use it with: tar -I zstd -xf /tmp/cache$dirwithsources3.tar.zst --directory $targetdirwithsources3/"
 					tar -I zstd -xf /tmp/cache$dirwithsources3.tar.zst --directory $targetdirwithsources3/
 				else
-					echo "No cache file /tmp/cache$dirwithsources3.tar.zst found";
+					echo "Cache file /tmp/cache$dirwithsources3.tar.zst not found";
 					if [ -f /tmp/cache$dirwithsources3.tgz ]; then
 						echo `date +'%Y-%m-%d %H:%M:%S'`" Local tgz cache found for src 3. We use it with: tar -xzf /tmp/cache$dirwithsources3.tgz --directory $targetdirwithsources3/"
 						tar -xzf /tmp/cache$dirwithsources3.tgz --directory $targetdirwithsources3/
 					else
-						echo "No cache file /tmp/cache$dirwithsources3.tgz found";
+						echo "Cache file /tmp/cache$dirwithsources3.tgz not found";
 						# If local cache does not exists
 						if [ -f $dirwithsources3.tar.zst ]; then
-							echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache not found for src 3. We try with with remote archive with: tar -I zstd -xf $dirwithsources3.tar.zst --directory $targetdirwithsources3/"
+							echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache not found for src 3. We found and will use the remote archive with: tar -I zstd -xf $dirwithsources3.tar.zst --directory $targetdirwithsources3/"
 							tar -I zstd -xf $dirwithsources3.tar.zst --directory $targetdirwithsources3/
 						else
 							echo `date +'%Y-%m-%d %H:%M:%S'`" Remote archive not found for dirwithsources3 (".$dirwithsources3.tar.zst." not found)."
@@ -349,8 +397,8 @@ if [[ "$mode" == "upgrade" ]];then
 		# If some cache file not found,
 		if [ $archivenotfounddirwithsources -eq 1 ]; then
 			echo `date +'%Y-%m-%d %H:%M:%S'`" Local cache and remote archive not found for at least 1 dirwithsource."
-			echo `date +'%Y-%m-%d %H:%M:%S'`" We try with $dirforexampleforsources with : rsync -rlt -p -og --chmod=a+x,g-rwx,o-rwx --chown=$osusername:$osusername $dirforexampleforsources/* $instancedir/ --exclude test/ --exclude .buildpath --exclude .codeclimate.yml --exclude .editorconfig --exclude .git --exclude .github --exclude .gitignore --exclude .gitmessage --exclude .mailmap --exclude .settings --exclude .scrutinizer.yml --exclude .stickler.yml --exclude .project --exclude .travis.yml --exclude .tx --exclude phpstan.neon --exclude build/exe/ --exclude dev/ --exclude documents/ --include htdocs/modulebuilder/template/test/ --exclude test/ --exclude htdocs/conf/conf.php* --exclude htdocs/custom"
-			rsync -rlt -p -og --chmod=a+x,g-rwx,o-rwx --chown=$osusername:$osusername $dirforexampleforsources/* $instancedir/ --exclude test/ --exclude .buildpath --exclude .codeclimate.yml --exclude .editorconfig --exclude .git --exclude .github --exclude .gitignore --exclude .gitmessage --exclude .mailmap --exclude .settings --exclude .scrutinizer.yml --exclude .stickler.yml --exclude .project --exclude .travis.yml --exclude .tx --exclude phpstan.neon --exclude build/exe/ --exclude dev/ --exclude documents/ --include htdocs/modulebuilder/template/test/ --exclude test/ --exclude htdocs/conf/conf.php* --exclude htdocs/custom
+			echo `date +'%Y-%m-%d %H:%M:%S'`" We try with $dirforexampleforsources with : rsync -rlt -p -og --chmod=a+x,g-rwx,o-rwx --chown=$osusername:$osusername $dirforexampleforsources/* $instancedir/ --exclude test/ --exclude .buildpath --exclude .codeclimate.yml --exclude .editorconfig --exclude .git --exclude .github --exclude .gitignore --exclude .gitmessage --exclude .mailmap --exclude .settings --exclude .scrutinizer.yml --exclude .stickler.yml --exclude .project --exclude .travis.yml --exclude .tx --exclude phpstan.neon --exclude build/exe/ --exclude dev/ --exclude documents/ --include htdocs/modulebuilder/template/test/ --exclude test/ --exclude 'htdocs/conf/conf.php*' --exclude htdocs/custom"
+			rsync -rlt -p -og --chmod=a+x,g-rwx,o-rwx --chown=$osusername:$osusername $dirforexampleforsources/* $instancedir/ --exclude test/ --exclude .buildpath --exclude .codeclimate.yml --exclude .editorconfig --exclude .git --exclude .github --exclude .gitignore --exclude .gitmessage --exclude .mailmap --exclude .settings --exclude .scrutinizer.yml --exclude .stickler.yml --exclude .project --exclude .travis.yml --exclude .tx --exclude phpstan.neon --exclude build/exe/ --exclude dev/ --exclude documents/ --include htdocs/modulebuilder/template/test/ --exclude test/ --exclude 'htdocs/conf/conf.php*' --exclude htdocs/custom
 			if [ $? -eq 0 ];then
 				archivenotfounddirwithsources=0
 			fi
@@ -367,9 +415,10 @@ if [[ "$mode" == "upgrade" ]];then
 		echo `date +'%Y-%m-%d %H:%M:%S'`" Force permissions and owner on $targetdir/$osusername/$dbname"
 		chown $osusername:$osusername $targetdir/$osusername
 		echo `date +'%Y-%m-%d %H:%M:%S'`" chown -R $osusername:$osusername $targetdir/$osusername/$dbname"
-		chown -R $osusername:$osusername $targetdir/$osusername/$dbname
+		# Current dir is still the checked instance dir, so we use "." (chmod -R follows a symbolic link given as argument)
+		chown -R $osusername:$osusername .
 		echo `date +'%Y-%m-%d %H:%M:%S'`" chmod -R go-rwxs $targetdir/$osusername/$dbname"
-		chmod -R go-rwxs $targetdir/$osusername/$dbname
+		chmod -R go-rwxs .
 
 		# Grant the web server group read+traverse on htdocs only (never on documents/, which is
 		# only ever reached through an authenticated PHP script running under the instance's own
@@ -389,13 +438,13 @@ if [[ "$mode" == "upgrade" ]];then
 		fi
 
 		echo `date +'%Y-%m-%d %H:%M:%S'`" cd $instancedir/"
-        cd $instancedir/
+        cdrealinstancedir
 
 		if [ ! -d "$instancedir/documents/admin/temp" ]
 		then
 			echo `date +'%Y-%m-%d %H:%M:%S'`" mkdir -p $instancedir/documents/admin/temp"
-			mkdir -p "$instancedir/documents/admin/temp"
-			chown -R $osusername:$osusername "$instancedir/documents/admin/temp"
+			# Created by the instance user (never by root) because this directory is controlled by the instance user
+			runuser -u "$osusername" -- mkdir -p "$instancedir/documents/admin/temp"
 		fi
 
 		echo `date +'%Y-%m-%d %H:%M:%S'`" cd $instancedir/htdocs/install/"
@@ -404,58 +453,62 @@ if [[ "$mode" == "upgrade" ]];then
 		fileoutputhtml="output-"`date +'%Y%m%d%H%M%S'`".html"
 
 		echo `date +'%Y-%m-%d %H:%M:%S'`" clean the output file $instancedir/documents/admin/temp/$fileoutputhtml"
-		> "$instancedir/documents/admin/temp/$fileoutputhtml"
-		chown $osusername:$osusername "$instancedir/documents/admin/temp/$fileoutputhtml"
+		# Created by the instance user (never by root) because this directory is controlled by the instance user
+		runuser -u "$osusername" -- truncate -s 0 "$instancedir/documents/admin/temp/$fileoutputhtml"
 
 
-		# Note: if target is version 19, we must start with migration from 18 to 19, so
+		# Note: if target is version x, we must start with migration from x-1 to x, so
 		# we manage the case the instance has a minor version lower.
 		versionfrom=$(( $lastversiondolibarrinstance - 1 ))
 		versionto=$(( $versionfrom + 1 ))
 		echo `date +'%Y-%m-%d %H:%M:%S'`" versionfrom=$versionfrom versionto=$versionto"
 
 		# Run the first pass of upgrade
+		upgradeerror=0
 		while [ $versionto -le $laststableupgradeversion ]
 		do
 			if [ -f "$instancedir/documents/install.lock" ]
 			then
 				echo `date +'%Y-%m-%d %H:%M:%S'`" rm $instancedir/documents/install.lock"
-				rm "$instancedir/documents/install.lock"
+				runuser -u "$osusername" -- rm "$instancedir/documents/install.lock"
 			fi
 
 			echo `date +'%Y-%m-%d %H:%M:%S'`" upgrade from version $versionfrom.0.0 to version $versionto.0.0 (or last minor version)"
 
-			echo `date +'%Y-%m-%d %H:%M:%S'`" php upgrade.php $versionfrom.0.0 $versionto.0.0 >> $instancedir/documents/admin/temp/$fileoutputhtml"
-			php upgrade.php $versionfrom.0.0 $versionto.0.0 >> "$instancedir/documents/admin/temp/$fileoutputhtml"
-			echo >> "$instancedir/documents/admin/temp/$fileoutputhtml"
+			# Run php scripts and write their output as the instance user (never as root): they load files owned by this user (conf.php...)
+			echo `date +'%Y-%m-%d %H:%M:%S'`" runuser -u $osusername -- php upgrade.php $versionfrom.0.0 $versionto.0.0 >> $instancedir/documents/admin/temp/$fileoutputhtml"
+			runuser -u "$osusername" -- sh -c 'php upgrade.php "$1" "$2" >> "$3"; ret=$?; echo >> "$3"; exit $ret' _ "$versionfrom.0.0" "$versionto.0.0" "$instancedir/documents/admin/temp/$fileoutputhtml"
 
 			if [ $? -eq 0 ]
 			then
-				echo `date +'%Y-%m-%d %H:%M:%S'`" php upgrade2.php $versionfrom.0.0 $versionto.0.0 >> $instancedir/documents/admin/temp/$fileoutputhtml"
-				php upgrade2.php $versionfrom.0.0 $versionto.0.0 >> "$instancedir/documents/admin/temp/$fileoutputhtml"
-				echo >> "$instancedir/documents/admin/temp/$fileoutputhtml"
+				echo `date +'%Y-%m-%d %H:%M:%S'`" runuser -u $osusername -- php upgrade2.php $versionfrom.0.0 $versionto.0.0 >> $instancedir/documents/admin/temp/$fileoutputhtml"
+				runuser -u "$osusername" -- sh -c 'php upgrade2.php "$1" "$2" >> "$3"; ret=$?; echo >> "$3"; exit $ret' _ "$versionfrom.0.0" "$versionto.0.0" "$instancedir/documents/admin/temp/$fileoutputhtml"
 
 				if [ $? -eq 0 ]
 				then
-					echo `date +'%Y-%m-%d %H:%M:%S'`" php step5.php $versionfrom.0.0 $versionto.0.0 >> $instancedir/documents/admin/temp/$fileoutputhtml"
-					php step5.php $versionfrom.0.0 $versionto.0.0 >> "$instancedir/documents/admin/temp/$fileoutputhtml"
-					echo >> "$instancedir/documents/admin/temp/$fileoutputhtml"
+					echo `date +'%Y-%m-%d %H:%M:%S'`" runuser -u $osusername -- php step5.php $versionfrom.0.0 $versionto.0.0 >> $instancedir/documents/admin/temp/$fileoutputhtml"
+					runuser -u "$osusername" -- sh -c 'php step5.php "$1" "$2" >> "$3"; ret=$?; echo >> "$3"; exit $ret' _ "$versionfrom.0.0" "$versionto.0.0" "$instancedir/documents/admin/temp/$fileoutputhtml"
 
 					if [ $? -eq 0 ]
 					then
 						echo "Successfully upgraded to version $versionto"
 					else
 						echo "Error on step5.php"
-						exit 224
+						upgradeerror=224
 					fi
 
 				else
 					echo "Error on upgrade2.php"
-					exit 223
+					upgradeerror=223
 				fi
 			else
 				echo "Error on upgrade.php"
-				exit 222
+				upgradeerror=222
+			fi
+
+			# On error, stop the upgrade but exit only after the install.lock file has been recreated
+			if [ $upgradeerror -ne 0 ]; then
+				break
 			fi
 
 			versionfrom=$(( $versionfrom + 1 ))
@@ -463,21 +516,25 @@ if [[ "$mode" == "upgrade" ]];then
 		done
 
 		echo `date +'%Y-%m-%d %H:%M:%S'`" cd $instancedir/"
-		cd $instancedir/
+		cdrealinstancedir
 
 		if [ ! -f "documents/install.lock" ]
 		then
 			echo `date +'%Y-%m-%d %H:%M:%S'`" Recreate the lock file documents/install.lock"
-			touch documents/install.lock
-			chmod o-w documents/install.lock
-			chown $osusername:$osusername documents/install.lock
+			# Created by the instance user (never by root) so a symbolic link set by this user can't be followed as root
+			runuser -u "$osusername" -- sh -c 'touch documents/install.lock && chmod o-w documents/install.lock'
 		fi
 
 		# Restore user owner on all files into documents
 		# because the upgrade/upgrade2/step5 may have created new files owned by root (because they were run with root).
 		# This may be very long (from 1s to 10mn) so we execute it in background
-		echo `date +'%Y-%m-%d %H:%M:%S'`" find $instancedir/documents ! -user $osusername -exec chown $osusername:$osusername {} \;"
-		find "$instancedir/documents" ! -user $osusername -exec chown $osusername:$osusername {} \; &
+		echo `date +'%Y-%m-%d %H:%M:%S'`" find $instancedir/documents ! -user $osusername -exec chown -h $osusername:$osusername {} +"
+		find documents ! -user $osusername -exec chown -h $osusername:$osusername {} + &
+
+		if [ $upgradeerror -ne 0 ]; then
+			echo `date +'%Y-%m-%d %H:%M:%S'`" Upgrade failed, see $instancedir/documents/admin/temp/$fileoutputhtml - exit $upgradeerror"
+			exit $upgradeerror
+		fi
 	fi
 fi
 

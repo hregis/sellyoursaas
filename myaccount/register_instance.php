@@ -209,9 +209,18 @@ $partnerkey = GETPOST('partnerkey', 'alpha');		// md5 of partner name_alias
 $customurl = '';
 
 $fromsocid=GETPOST('fromsocid', 'int');
+// fromsocid (reseller id) is trusted only if it is the thirdparty already authenticated in session
+$loggedthirdpartyid = empty($_SESSION['dol_loginsellyoursaas']) ? 0 : (int) $_SESSION['dol_loginsellyoursaas'];
+$authenticatedfromsocid = ($fromsocid > 0 && (int) $fromsocid === $loggedthirdpartyid) ? $loggedthirdpartyid : 0;
 $reusecontractid = GETPOST('reusecontractid', 'int');
 $reusesocid = GETPOST('reusesocid', 'int');
 $disablecustomeremail = GETPOST('disablecustomeremail', 'alpha');
+// The timezone is injected into the Apache virtual host and shell scripts, so only a strict TZ charset is allowed
+$tzstring = GETPOST('tz_string', 'alpha');
+if ($tzstring != '' && !preg_match('/^[a-zA-Z0-9_\+\-\/]{1,64}$/', $tzstring)) {
+	dol_syslog("Bad value for tz_string, value is ignored: ".dol_escape_htmltag($tzstring), LOG_WARNING);
+	$tzstring = '';
+}
 
 $service=GETPOST('service', 'int');
 $productid=GETPOST('service', 'int');
@@ -473,7 +482,7 @@ if ($reusecontractid) {
 	$hookmanager->initHooks(array('sellyoursaas-register-instance'));
 
 	$http_referer = $_SERVER['HTTP_REFERER'];
-	$tzstring = GETPOST('tz_string');
+	// $tzstring was already read and validated at top of page
 	$humanprint = (empty($_SESSION['humanprint']) ? '' : $_SESSION['humanprint']);
 
 	dol_syslog("Registration from the page register.php: http_referer=".dol_escape_htmltag($http_referer)." tzstring=".$tzstring." humanprint=".$humanprint);
@@ -1088,7 +1097,8 @@ if ($reusecontractid) {
 
 	if ($productref != 'none') {
 		$result = $contract->fetch(0, '', $fqdninstance);
-		if ($result > 0) {
+		// Also refuse a name already used as a custom url or website domain name by another contract
+		if ($result > 0 || sellyoursaasCheckCustomUrlAlreadyUsed($db, $fqdninstance) != 0) {
 			if (substr($sapi_type, 0, 3) != 'cli') {
 				// Instance ref already exists, we redirect to register page with appropriate error message
 				setEventMessages($langs->trans("InstanceNameAlreadyExists", $fqdninstance), null, 'errors');
@@ -1346,14 +1356,14 @@ if ($reusecontractid) {
 		//$contract->array_options['options_nb_gb'] = 0.01;
 
 		// TODO Remove hardcoded code here
-		if (preg_match('/glpi|flyve/i', $productref) && GETPOST("tz_string")) {
-			$contract->array_options['options_custom_virtualhostline'] = 'php_value date.timezone "'.GETPOST("tz_string").'"';
+		if (preg_match('/glpi|flyve/i', $productref) && $tzstring) {
+			$contract->array_options['options_custom_virtualhostline'] = 'php_value date.timezone "'.$tzstring.'"';
 		}
 
 		$user_agent = (empty($_SERVER["HTTP_USER_AGENT"]) ? '' : $_SERVER["HTTP_USER_AGENT"]);
 		$user_language = (empty($_SERVER["HTTP_ACCEPT_LANGUAGE"]) ? '' : $_SERVER["HTTP_ACCEPT_LANGUAGE"]);
 
-		$contract->array_options['options_timezone'] = GETPOST("tz_string");
+		$contract->array_options['options_timezone'] = $tzstring;
 		$contract->array_options['options_deployment_ip'] = $remoteip;
 		$contract->array_options['options_deployment_ua'] = (($user_agent || $user_language) ? dol_trunc($user_agent.(($user_agent && $user_language) ? ' - ' : '').$user_language, 250) : '');
 
@@ -1591,8 +1601,8 @@ if (! $error && $productref != 'none') {
 
 	$contract->context['deployallwasjustdone']=1;		// Add a key so trigger into activateAll will know we have just made a "deployall"
 
-	if ($fromsocid) {
-		$comment = 'Activation after deployment from instance creation by reseller id='.$fromsocid;
+	if ($authenticatedfromsocid > 0) {
+		$comment = 'Activation after deployment from instance creation by reseller id='.$authenticatedfromsocid;
 	} else {
 		$comment = 'Activation after deployment from online registration or dashboard';
 	}
@@ -1654,18 +1664,20 @@ if (! $error) {
 	// First time we go at end of process, so we send en email.
 
 	if ($productref == 'none') {
+		// tmpthirdparty is either the new thirdparty or a reused one already validated against the session
 		$fromsocid = $tmpthirdparty->id;
+		$authenticatedfromsocid = (int) $tmpthirdparty->id;
 	}
 
 	$newurl = $_SERVER["PHP_SELF"];
-	$newurl = preg_replace('/register_instance\.php/', 'index.php?welcomecid='.$contract->id.(($fromsocid > 0) ? '&fromsocid='.$fromsocid : ''), $newurl);
+	$newurl = preg_replace('/register_instance\.php/', 'index.php?welcomecid='.$contract->id.(($authenticatedfromsocid > 0) ? '&fromsocid='.$authenticatedfromsocid : ''), $newurl);
 
 	$anonymoususer = new User($db);
 	$anonymoususer->fetch(getDolGlobalString('SELLYOURSAAS_ANONYMOUSUSER'));
 	$_SESSION['dol_login'] = $anonymoususer->login;				// Set dol_login in session so for next page index.php we will load, we are already logged.
 
-	if ($fromsocid > 0) {
-		$_SESSION['dol_loginsellyoursaas'] = $fromsocid;
+	if ($authenticatedfromsocid > 0) {
+		$_SESSION['dol_loginsellyoursaas'] = $authenticatedfromsocid;
 	} else {
 		$_SESSION['dol_loginsellyoursaas'] = $contract->thirdparty->id;
 	}

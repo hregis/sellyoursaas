@@ -14,7 +14,7 @@ export now=`date +'%Y-%m-%d %H:%M:%S'`
 echo
 echo
 echo "####################################### ${0} ${1}"
-echo "${0} ${@}"
+echo "${0} ${1} ... (other parameters not shown, they contain passwords)"
 echo "# user id --------> $(id -u)"
 echo "# now ------------> $now"
 echo "# PID ------------> ${$}"
@@ -228,13 +228,24 @@ if [[ "$mode" == "migrate" ]]; then
 	echo `date +'%Y-%m-%d %H:%M:%S'`" ***** Migrate document directory"
         if [ -f "$automigrationtmpdir/$automigrationdocumentarchivename" ];
         then
+			# The archive is read as root, so we refuse a symbolic link that could point to any file of the server
+			if [ -L "$automigrationtmpdir/$automigrationdocumentarchivename" ]; then
+				echo "File $automigrationdocumentarchivename is a symbolic link, this is not allowed"
+				exit 214
+			fi
 			echo "cd $automigrationtmpdir"
 			cd $automigrationtmpdir
 			case "$automigrationdocumentarchivename" in
 					*.zip)
-							echo "unzip $automigrationdocumentarchivename -r $instancedir/documents/"
-							unzip "$automigrationdocumentarchivename" -r "$instancedir/"
-							if [ $? -eq 0 ]
+							# Extract as the instance user (never as root) from a copy readable by this user
+							automigrationziptmp=$(mktemp)
+							cat "$automigrationdocumentarchivename" > "$automigrationziptmp"
+							chown $osusername "$automigrationziptmp"
+							echo "runuser -u $osusername -- unzip -o $automigrationziptmp -d $instancedir/"
+							runuser -u "$osusername" -- unzip -o "$automigrationziptmp" -d "$instancedir/"
+							unzipresult=$?
+							rm -f "$automigrationziptmp"
+							if [ $unzipresult -eq 0 ]
 							then
 									echo "Successfully file migration"
 							else
@@ -243,8 +254,9 @@ if [[ "$mode" == "migrate" ]]; then
 							fi
 							;;
 					*.tbz2|*.tar.bz2)
-							echo "tar -C $instancedir/documents/ -xjvf $automigrationdocumentarchivename"
-							tar -C "$instancedir/" -xjvf "$automigrationdocumentarchivename"
+							# Extract as the instance user (never as root) so owner and permissions of archive are not restored
+							echo "runuser -u $osusername -- tar -C $instancedir/ --no-same-owner --no-same-permissions -xjvf - < $automigrationdocumentarchivename"
+							runuser -u "$osusername" -- tar -C "$instancedir/" --no-same-owner --no-same-permissions -xjvf - < "$automigrationdocumentarchivename"
 							if [ $? -eq 0 ]
 							then
 									echo "Successfully file migration"
@@ -254,8 +266,9 @@ if [[ "$mode" == "migrate" ]]; then
 							fi
 							;;
 					*.tgz|*.tar.gz)
-							echo "tar -C $instancedir/documents/ -zxvf $automigrationdocumentarchivename"
-							tar -C "$instancedir/" -zxvf "$automigrationdocumentarchivename"
+							# Extract as the instance user (never as root) so owner and permissions of archive are not restored
+							echo "runuser -u $osusername -- tar -C $instancedir/ --no-same-owner --no-same-permissions -zxvf - < $automigrationdocumentarchivename"
+							runuser -u "$osusername" -- tar -C "$instancedir/" --no-same-owner --no-same-permissions -zxvf - < "$automigrationdocumentarchivename"
 							if [ $? -eq 0 ]
 							then
 									echo "Successfully file migration"
@@ -266,9 +279,18 @@ if [[ "$mode" == "migrate" ]]; then
 							;;
 			esac
 
+			# The instance user owns $targetdir/$osusername, so $dbname may have been replaced by a symbolic link to redirect
+			# the chown done as root. So we go into the instance dir, check it is the real one, then use a relative path.
+			realinstancedir="$(realpath "$targetdir")/$osusername/$dbname"
+			cd "$instancedir/" || exit 215
+			if [ "$(pwd -P)" != "$realinstancedir" ]; then
+				echo "Error: $instancedir is not the real directory $realinstancedir (symbolic link ?)"
+				exit 215
+			fi
+
 			# Set user owner instead of root used to copy files
 			echo "chown -R $osusername:$osusername $instancedir/documents"
-            chown -R $osusername:$osusername "$instancedir/documents"
+            chown -R $osusername:$osusername documents
 	else
 			echo "File $automigrationdocumentarchivename not found"
 			exit 210
